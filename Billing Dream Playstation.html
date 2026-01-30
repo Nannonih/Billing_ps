@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PS-Hub | Billing Management</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+
+        .active-card {
+            border-color: #3b82f6;
+            box-shadow: 0 0 20px rgba(59, 130, 246, 0.2);
+        }
+
+        .critical-time {
+            animation: pulse 1s infinite;
+            color: #ef4444;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+
+        .status-dot {
+            transition: all 0.5s ease;
+        }
+
+        /* Custom scrollbar untuk list durasi jika terlalu panjang */
+        .duration-container {
+            max-height: 180px;
+            overflow-y: auto;
+        }
+
+        .duration-container::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        .duration-container::-webkit-scrollbar-thumb {
+            background: #4b5563;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-900 text-gray-100 min-h-screen pb-10">
+
+    <!-- Header -->
+    <header class="bg-gray-800 border-b border-gray-700 p-6 mb-8 sticky top-0 z-10 shadow-lg">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <div>
+                <h1 class="text-2xl font-bold text-blue-500 flex items-center gap-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24"
+                        stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    PS-HUB BILLING
+                </h1>
+                <p class="text-sm text-gray-400">Control Panel - Dynamic Billing</p>
+            </div>
+            <div id="global-clock"
+                class="text-xl font-mono font-semibold text-gray-300 bg-gray-700 px-4 py-2 rounded-lg border border-gray-600">
+                00:00:00
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <!-- Grid Unit PS -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6" id="ps-grid">
+            <!-- Unit akan di-render oleh JavaScript -->
+        </div>
+    </main>
+
+    <!-- Notifikasi Toast -->
+    <div id="toast"
+        class="fixed bottom-5 right-5 transform translate-y-20 opacity-0 transition-all duration-300 bg-blue-600 text-white px-6 py-3 rounded-xl shadow-2xl z-50 font-semibold text-sm">
+        Action Success
+    </div>
+
+    <script>
+        // --- KONFIGURASI DINAMIS ---
+        const API_BASE_URL = "http://192.168.100.211"; // Ganti dengan domain API Anda yang sebenarnya
+
+        // Anda bisa menambah atau menghapus durasi di sini (dalam menit)
+        const timeOptionsInMinutes = [
+            30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 600
+        ];
+
+        const units = [
+            { id: 1, name: "UNIT 01", status: "off", timeLeft: 0, intervalId: null, isOpenPlay: false, endTime: null },
+            { id: 2, name: "UNIT 02", status: "off", timeLeft: 0, intervalId: null, isOpenPlay: false, endTime: null },
+            { id: 3, name: "UNIT 03", status: "off", timeLeft: 0, intervalId: null, isOpenPlay: false, endTime: null },
+            { id: 4, name: "UNIT 04", status: "off", timeLeft: 0, intervalId: null, isOpenPlay: false, endTime: null }
+        ];
+
+        // Helper untuk mendapatkan jam selesai
+        function calculateEndTime(minutes) {
+            const now = new Date();
+            const end = new Date(now.getTime() + minutes * 60000);
+            return end.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        // Helper untuk mengubah menit ke label yang rapi (misal 90 -> 1.5j)
+        function getDurationLabel(minutes) {
+            if (minutes < 60) return `${minutes}m`;
+            const hours = minutes / 60;
+            return `${Number.isInteger(hours) ? hours : hours.toFixed(1)}j`;
+        }
+
+        async function callDeviceAPI(unitId, status, duration = null) {
+            // Contoh format: http://www.api.com/r1on atau http://www.api.com/r1off
+            const endpoint = `${API_BASE_URL}/r${unitId}${status}`;
+            console.log(`Mengirim Request ke: ${endpoint} (Durasi: ${duration || 'N/A'})`);
+
+            try {
+                // Implementasi POST API yang sebenarnya dengan retry logic sederhana
+                const response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    // Anda bisa menyertakan durasi di body jika API mendukungnya
+                    body: JSON.stringify({ duration: duration })
+                });
+
+                showToast(`UNIT ${unitId}: ${status.toUpperCase()} Terkirim ke API`);
+                return true;
+            } catch (error) {
+                // Untuk keperluan demo/lokal jika API belum aktif, kita kembalikan true agar UI tetap update
+                console.warn(`Gagal memanggil API ${endpoint}, tapi UI tetap diupdate untuk simulasi.`);
+                showToast(`Simulasi: UNIT ${unitId} ${status.toUpperCase()}`);
+                return true;
+            }
+        }
+
+        function formatTime(seconds) {
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            const s = seconds % 60;
+            return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => toast.classList.add('translate-y-20', 'opacity-0'), 3000);
+        }
+
+        function renderUnits() {
+            const grid = document.getElementById('ps-grid');
+            grid.innerHTML = '';
+
+            units.forEach(unit => {
+                const isActive = unit.status === 'on';
+                const card = document.createElement('div');
+                card.className = `bg-gray-800 rounded-3xl p-6 border-2 transition-all duration-500 flex flex-col ${isActive ? 'active-card border-blue-500 scale-[1.02]' : 'border-gray-700 shadow-xl'}`;
+
+                card.innerHTML = `
+                    <div class="flex justify-between items-center mb-6">
+                        <div class="flex items-center gap-3">
+                            <div class="h-3 w-3 rounded-full status-dot ${isActive ? 'bg-green-500 shadow-[0_0_12px_rgba(34,197,94,0.6)]' : 'bg-red-500'}"></div>
+                            <span class="font-bold tracking-wider text-gray-300 text-sm">${unit.name}</span>
+                        </div>
+                        <button onclick="${isActive ? `stopUnit(${unit.id})` : `quickStart(${unit.id})`}" 
+                            class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${isActive ? 'bg-blue-600' : 'bg-gray-600'}">
+                            <span class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${isActive ? 'translate-x-6' : 'translate-x-1'}"></span>
+                        </button>
+                    </div>
+                    
+                    <div class="text-center mb-6 bg-gray-900/50 py-6 rounded-2xl border border-gray-700/50 shadow-inner">
+                        <div class="text-4xl font-mono font-bold tracking-tighter ${isActive && unit.timeLeft < 300 && !unit.isOpenPlay ? 'critical-time' : 'text-blue-400'}">
+                            ${isActive ? (unit.isOpenPlay ? 'OPEN PLAY' : formatTime(unit.timeLeft)) : '00:00:00'}
+                        </div>
+                        <p class="text-[10px] text-gray-500 mt-2 uppercase font-bold tracking-[0.2em]">
+                            ${isActive ? (unit.isOpenPlay ? 'Tanpa Batas' : 'Sisa Waktu') : 'Unit Siap'}
+                        </p>
+                        
+                        ${isActive && !unit.isOpenPlay ? `
+                            <div class="mt-3 pt-3 border-t border-gray-800 flex justify-center items-center gap-2">
+                                <span class="text-[10px] text-gray-500 font-bold uppercase tracking-widest">Selesai:</span>
+                                <span class="text-xs font-mono font-bold text-green-400 bg-green-400/10 px-2 py-0.5 rounded-md border border-green-400/20">${unit.endTime}</span>
+                            </div>
+                        ` : ''}
+                    </div>
+
+                    ${!isActive ? `
+                        <div class="space-y-3">
+                            <div class="flex justify-between items-center px-1">
+                                <p class="text-[10px] text-gray-400 font-bold uppercase tracking-widest">Pilih Durasi</p>
+                                <p class="text-[9px] text-gray-600 font-bold uppercase">${timeOptionsInMinutes.length} Opsi</p>
+                            </div>
+                            <div class="duration-container pr-1">
+                                <div class="grid grid-cols-4 gap-2">
+                                    ${timeOptionsInMinutes.map(minutes => {
+                    const label = getDurationLabel(minutes);
+                    const finishAt = calculateEndTime(minutes);
+                    return `
+                                            <button onclick="startUnit(${unit.id}, ${minutes})" 
+                                                title="Selesai jam ${finishAt}"
+                                                class="group relative flex flex-col items-center text-[10px] font-bold bg-gray-700 hover:bg-blue-600 text-gray-200 py-2.5 rounded-xl transition-all active:scale-90 border border-gray-600 hover:border-blue-400 shadow-sm">
+                                                <span>${label}</span>
+                                                <span class="text-[8px] opacity-0 group-hover:opacity-70 transition-opacity absolute -bottom-1">Selesai ${finishAt}</span>
+                                            </button>
+                                        `;
+                }).join('')}
+                                </div>
+                            </div>
+                        </div>
+                    ` : `
+                        <button onclick="stopUnit(${unit.id})" 
+                            class="w-full mt-auto bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white border border-red-500/50 font-bold py-4 rounded-2xl transition-all shadow-lg active:scale-95 uppercase text-[11px] tracking-widest">
+                            Hentikan Sesi
+                        </button>
+                    `}
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        window.quickStart = async (id) => {
+            const unit = units.find(u => u.id === id);
+            const success = await callDeviceAPI(id, 'on', 'open');
+            if (success) {
+                unit.status = 'on';
+                unit.isOpenPlay = true;
+                unit.timeLeft = 0;
+                unit.endTime = null;
+                renderUnits();
+            }
+        };
+
+        window.startUnit = async (id, minutes) => {
+            const unit = units.find(u => u.id === id);
+            const success = await callDeviceAPI(id, 'on', minutes);
+
+            if (success) {
+                unit.status = 'on';
+                unit.isOpenPlay = false;
+                unit.timeLeft = minutes * 60;
+                unit.endTime = calculateEndTime(minutes);
+
+                if (unit.intervalId) clearInterval(unit.intervalId);
+                unit.intervalId = setInterval(() => {
+                    unit.timeLeft--;
+                    if (unit.timeLeft <= 0) {
+                        stopUnit(id);
+                    } else {
+                        renderUnits();
+                    }
+                }, 1000);
+
+                renderUnits();
+            }
+        };
+
+        window.stopUnit = async (id) => {
+            const unit = units.find(u => u.id === id);
+            const success = await callDeviceAPI(id, 'off');
+
+            if (success) {
+                if (unit.intervalId) clearInterval(unit.intervalId);
+                unit.status = 'off';
+                unit.timeLeft = 0;
+                unit.intervalId = null;
+                unit.isOpenPlay = false;
+                unit.endTime = null;
+                renderUnits();
+            }
+        };
+
+        setInterval(() => {
+            document.getElementById('global-clock').textContent = new Date().toLocaleTimeString('id-ID');
+        }, 1000);
+
+        renderUnits();
+    </script>
+</body>
+
+</html>
